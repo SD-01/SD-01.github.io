@@ -182,14 +182,28 @@
   var greeted = false;
   var busy = false;
   var sessionId = '';
+  // Resume (2026-12-10): the same visitor returning within 7 days
+  // continues the same conversation — messages restored, one entry
+  // on the business's dashboard — instead of a fresh thread per visit.
+  var STORE_KEY = 'fh-chat-' + CLIENT;
+  var restored = false;
   try {
-    sessionId = sessionStorage.getItem('fh-session-' + CLIENT) || '';
-    if (!sessionId) {
-      sessionId = Math.random().toString(36).slice(2) + Date.now().toString(36);
-      sessionStorage.setItem('fh-session-' + CLIENT, sessionId);
+    var saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    if (saved && saved.id && Array.isArray(saved.log) && saved.log.length &&
+        Date.now() - (saved.at || 0) < 7 * 24 * 3600 * 1000) {
+      sessionId = saved.id;
+      history = saved.log.slice(-40);
+      restored = true;
     }
-  } catch (e) {
-    sessionId = 's-' + Date.now().toString(36);
+  } catch (e) {}
+  if (!sessionId) {
+    sessionId = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  }
+  function persist() {
+    try {
+      localStorage.setItem(STORE_KEY, JSON.stringify(
+        { id: sessionId, log: history.slice(-40), at: Date.now() }));
+    } catch (e) {}
   }
 
   var config = null;
@@ -266,11 +280,15 @@
     panel.classList.toggle('fh-open', opened);
     bubble.setAttribute('aria-expanded', String(opened));
     if (opened) {
-      if (!greeted && config) {
+      if (!greeted && restored && history.length) {
+        greeted = true;
+        history.forEach(function (m) { addMessage(m.role, m.content); });
+      } else if (!greeted && config) {
         greeted = true;
         var greeting = lang === 'fr' ? config.greetingFR : config.greetingEN;
         history.push({ role: 'assistant', content: greeting });
         addMessage('assistant', greeting);
+        persist();
       }
       input.focus();
     } else {
@@ -293,6 +311,7 @@
     send.disabled = true;
     history.push({ role: 'user', content: text });
     addMessage('user', text);
+    persist();
     setTyping(true);
 
     fetch(API + '/api/chat', {
@@ -308,6 +327,7 @@
         setTyping(false);
         history.push({ role: 'assistant', content: data.reply });
         addMessage('assistant', data.reply);
+        persist();
         if (data.leadCaptured && window.console) {
           console.info('[freehandl-widget] lead captured and sent to the team.');
         }
